@@ -18,10 +18,13 @@ import { ConnectPause } from "../protocol/connectPause";
 import type { AccessState } from "../protocol/generated/protocol";
 import {
   computersOf,
+  linkedHost,
   openComputer,
   reach,
   relayProblem,
   withApprovedHosts,
+  type Again,
+  type FlowEnv,
   type Reached,
 } from "./hosted/flow";
 import { authorizeUrl, finishSignIn } from "./hosted/oauth";
@@ -105,7 +108,7 @@ async function start(): Promise<void> {
     });
     return location.reload();
   }
-  const reached = await reach({
+  const env: FlowEnv = {
     build,
     url: new URL(location.href),
     load,
@@ -113,6 +116,12 @@ async function start(): Promise<void> {
     show,
     navigate: (url) => location.assign(url),
     replaceUrl: (path) => history.replaceState(null, "", path),
+    // A link opened in this tab since the failure is the one to follow. Steps that can't run, as when
+    // the browser's storage can't be read, load the page anew.
+    retry: (again) =>
+      linkedHost(location.hash) === undefined
+        ? void run(again).catch(() => location.assign("/"))
+        : location.reload(),
     authorizeUrl: (connect) => authorizeUrl(build, connect),
     finishSignIn: (callback) => finishSignIn(build, callback),
     listHosts: (token) => listHosts(build, token),
@@ -120,11 +129,16 @@ async function start(): Promise<void> {
       post(build, token, hostId, path, headers, body),
     label: deviceLabel(),
     now: Date.now,
-  });
-  if (!reached) return;
-  root.unmount();
-  boot.remove();
-  await runApp(reached, tabs);
+  };
+  // The app's code loads only after a computer is reached, so a try again still runs without it.
+  const run = async (again?: Again): Promise<void> => {
+    const reached = await reach(env, again);
+    if (!reached) return;
+    root.unmount();
+    boot.remove();
+    await runApp(reached, tabs);
+  };
+  await run();
 }
 
 /**

@@ -84,3 +84,27 @@ test("a callback trades its code with the verifier, once, and only with the stat
   expect(signed).toEqual({ token: "at", issuedAt: 1000, expiresAt: 1000 + 3_600_000 });
   expect(token).toHaveBeenCalledWith(`${build.clerk}/oauth/token`, expect.anything());
 });
+
+test("a sign-in that started here and didn't finish names its computer, and the tab keeps nothing", async () => {
+  const storage = memoryStorage();
+  const connect = "h".repeat(43);
+  const callback = async (rest: string) => {
+    const sent = new URL(await authorizeUrl(build, connect, storage));
+    return new URL(
+      `${build.origin}/oauth/callback?${rest}&state=${sent.searchParams.get("state")}`,
+    );
+  };
+  vi.stubGlobal("fetch", async () => Response.json({}, { status: 400 }));
+  for (const rest of ["error=access_denied", "code=c0de"]) {
+    await expect(finishSignIn(build, await callback(rest), storage)).rejects.toMatchObject({
+      connect,
+    });
+    expect(storage.length).toBe(0);
+  }
+
+  // A callback another page started says nothing of what this tab was connecting to.
+  await authorizeUrl(build, connect, storage);
+  const forged = new URL(`${build.origin}/oauth/callback?code=c0de&state=forged`);
+  const error: unknown = await finishSignIn(build, forged, storage).catch((e: unknown) => e);
+  expect(error).toMatchObject({ connect: undefined });
+});

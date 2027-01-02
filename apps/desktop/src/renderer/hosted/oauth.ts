@@ -29,6 +29,16 @@ export interface Token {
   expiresAt: number;
 }
 
+/** Why a sign-in didn't finish, and the host the link named, if this tab started the sign-in. */
+export class UnfinishedSignIn extends Error {
+  constructor(
+    message: string,
+    readonly connect?: string,
+  ) {
+    super(message);
+  }
+}
+
 /** Clerk's page to sign in at, for a new verifier and `state`, which `storage` keeps meanwhile. */
 export async function authorizeUrl(
   build: HostedBuild,
@@ -57,7 +67,7 @@ export async function authorizeUrl(
 /**
  * Finishes a sign-in Clerk sent back to `callback`: checks its `state` against the one this tab
  * kept, which it forgets either way, then trades the code for a token. Resolves to the token and
- * the host the link named, or rejects with a message for people, marked for `t`.
+ * the host the link named, or rejects with `UnfinishedSignIn`, its message for people, marked for `t`.
  */
 export async function finishSignIn(
   build: HostedBuild,
@@ -70,9 +80,13 @@ export async function finishSignIn(
   const pending = raw ? (JSON.parse(raw) as Pending) : undefined;
   const params = callback.searchParams;
   if (!pending || params.get("state") !== pending.state)
-    throw new Error(msg("That sign-in didn't start here. Sign in again."));
+    throw new UnfinishedSignIn(msg("That sign-in didn't start here. Sign in again."));
   const code = params.get("code");
-  if (!code) throw new Error(params.get("error_description") ?? msg("The sign-in was cancelled."));
+  if (!code)
+    throw new UnfinishedSignIn(
+      params.get("error_description") ?? msg("The sign-in was cancelled."),
+      pending.connect,
+    );
   const answer = await fetch(`${build.clerk}/oauth/token`, {
     method: "POST",
     credentials: "omit",
@@ -88,7 +102,10 @@ export async function finishSignIn(
     | { access_token?: string; expires_in?: number; error_description?: string }
     | undefined;
   if (!answer?.ok || !body?.access_token)
-    throw new Error(body?.error_description ?? msg("Parallax couldn't finish signing in."));
+    throw new UnfinishedSignIn(
+      body?.error_description ?? msg("Parallax couldn't finish signing in."),
+      pending.connect,
+    );
   const issuedAt = now();
   return {
     token: body.access_token,

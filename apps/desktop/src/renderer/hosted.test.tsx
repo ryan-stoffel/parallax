@@ -2,7 +2,7 @@
 import { expect, test, vi } from "vite-plus/test";
 
 import { HOSTED_BUILDS } from "./hosted/builds";
-import type { FlowEnv, Reached } from "./hosted/flow";
+import type { Again, FlowEnv, Reached } from "./hosted/flow";
 import { CHANNEL } from "./hosted/signOut";
 import type { Kept } from "./hosted/store";
 
@@ -31,19 +31,23 @@ function mockApp() {
 
 // The flow to a computer, held on its compare screen until the test lets it through, or, with
 // `reached` set, straight into the app on that computer. `runs` counts how often a page ran it: the
-// only code that shows a compare screen.
+// only code that shows a compare screen. With `broken` set, its steps can't run.
 const flow = vi.hoisted(() => ({
   runs: 0,
   env: undefined as FlowEnv | undefined,
+  again: undefined as Again | undefined,
   through: undefined as ((reached: Reached) => void) | undefined,
   reached: undefined as Reached | undefined,
+  broken: undefined as Error | undefined,
   compare: { name: "Studio", code: "123456" },
 }));
 vi.mock("./hosted/flow", async (original) => ({
   ...(await original<typeof import("./hosted/flow")>()),
-  reach: (env: FlowEnv) => {
+  reach: (env: FlowEnv, again?: Again) => {
     flow.runs++;
     flow.env = env;
+    flow.again = again;
+    if (flow.broken) return Promise.reject(flow.broken);
     if (flow.reached) return Promise.resolve(flow.reached);
     void env.show({ kind: "compare", ...flow.compare });
     return new Promise<Reached>((resolve) => (flow.through = resolve));
@@ -85,6 +89,50 @@ test("nothing that renders a document preview loads while the confirm screen sho
   flow.through!({ hostId: "h1", name: "Studio", session: "s" } as Reached);
   await vi.waitFor(() => expect(loaded).toEqual(["main"]));
   expect(document.getElementById("boot")).toBeNull();
+});
+
+test("Try again runs the steps again in this page, which keeps the computer nowhere else (PLX-2085)", async () => {
+  loaded.length = 0;
+  await loadPage();
+  await vi.waitFor(() => expect(document.body.textContent).toContain("123 456"));
+  const runs = flow.runs;
+  const page = () => ({ url: location.href, entries: history.length, state: history.state });
+  const before = page();
+  const stored = vi.spyOn(Storage.prototype, "setItem");
+  const connect = "H".repeat(43);
+  flow.env!.retry({ connect });
+  expect(flow.runs).toBe(runs + 1);
+  expect(flow.again).toEqual({ connect });
+  expect(page()).toEqual(before);
+  expect(stored).not.toHaveBeenCalled();
+  stored.mockRestore();
+  // No app code yet, so the code to compare still shows alone.
+  expect(loaded).toEqual([]);
+
+  flow.through!({ hostId: connect, name: "Studio", session: "s" });
+  await vi.waitFor(() => expect(loaded).toEqual(["main"]));
+  expect(document.getElementById("boot")).toBeNull();
+});
+
+test("Try again loads the page anew when its steps can't run, or for a link opened since (PLX-2085)", async () => {
+  await loadPage();
+  await vi.waitFor(() => expect(document.body.textContent).toContain("123 456"));
+  const assign = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+  const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {});
+  const again = { connect: "H".repeat(43) };
+  flow.broken = new Error("the browser's storage can't be read");
+  flow.env!.retry(again);
+  await vi.waitFor(() => expect(assign.mock.calls).toEqual([["/"]]));
+  flow.broken = undefined;
+
+  const { runs } = flow;
+  location.hash = `#connect=${"P".repeat(43)}`;
+  flow.env!.retry(again);
+  expect(reload).toHaveBeenCalledOnce();
+  expect(flow.runs).toBe(runs);
+  location.hash = "";
+  assign.mockRestore();
+  reload.mockRestore();
 });
 
 test("a further computer's code shows only on a new page, where no preview can be", async () => {

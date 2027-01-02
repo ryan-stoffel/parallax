@@ -15,12 +15,14 @@ import {
   openComputer,
   reach,
   withApprovedHosts,
+  type Again,
   type FlowEnv,
   type OpenEnv,
 } from "./flow";
+import { UnfinishedSignIn } from "./oauth";
 import { Paused } from "./paused";
 import type { Kept } from "./store";
-import type { Answer } from "./wire";
+import { Refused, type Answer } from "./wire";
 
 const HOST = "H".repeat(43);
 /** A further computer, and one nothing the browser reached names. */
@@ -59,7 +61,12 @@ async function env(
 ) {
   const state: Kept = { key: await newDpopKey(), hosts: {}, ...kept };
   const screens: Screen[] = [];
-  const mocks = { save: vi.fn(async () => undefined), navigate: vi.fn(), replaceUrl: vi.fn() };
+  const mocks = {
+    save: vi.fn(async () => undefined),
+    navigate: vi.fn(),
+    replaceUrl: vi.fn(),
+    retry: vi.fn<FlowEnv["retry"]>(),
+  };
   const e: FlowEnv & { screens: Screen[]; state: Kept; mocks: typeof mocks } = {
     build: HOSTED_BUILDS.production,
     url: new URL(url),
@@ -72,6 +79,7 @@ async function env(
     },
     navigate: mocks.navigate,
     replaceUrl: mocks.replaceUrl,
+    retry: mocks.retry,
     authorizeUrl: async (connect) => `https://clerk.parallax.codes/oauth/authorize?c=${connect}`,
     finishSignIn: vi.fn(),
     listHosts: async () => [{ hostId: HOST, name: "studio", online: true }],
@@ -204,6 +212,145 @@ test("a link that names no host id stops there", async () => {
   expect(await reach(e)).toBeUndefined();
   expect(e.screens.at(-1)).toMatchObject({ kind: "failed" });
   expect(host.calls).toEqual([]);
+});
+
+// Try again (PLX-2085). The link's part left the address bar before the first try.
+
+const LINK = `https://app.parallax.codes/#connect=${HOST}`;
+
+/** Chooses Try again on a failed screen, and what `also` gives on others. */
+const choosing = (also: Partial<Record<Screen["kind"], Action>> = {}) => {
+  const choices: typeof also = { failed: "retry", ...also };
+  return (screen: Screen) => choices[screen.kind];
+};
+
+/** Runs `e` until Try again, and answers what it goes on with, or undefined when it loads `/`. */
+async function tryAgain(e: Awaited<ReturnType<typeof env>>): Promise<Again | undefined> {
+  const { retry, navigate } = e.mocks;
+  expect(await reach(e)).toBeUndefined();
+  await vi.waitFor(() => expect([...retry.mock.calls, ...navigate.mock.calls]).toHaveLength(1));
+  if (navigate.mock.calls.length) expect(navigate).toHaveBeenCalledWith("/");
+  return retry.mock.calls[0]?.[0];
+}
+
+test.each<[string, Partial<FlowEnv>]>([
+  ["is offline", { listHosts: async () => [{ hostId: HOST, name: "studio", online: false }] }],
+  ["is paused", { listHosts: () => Promise.reject(new Paused()) }],
+  ["is refused", { post: () => () => Promise.reject(new Refused(429, "relay")) }],
+  ["is cut off", { post: () => () => Promise.reject(new Error("gone")) }],
+  ["isn't let in", { post: () => async () => ({ status: 403, json: {} }) }],
+])(
+  "when the link's computer %s, Try again goes to it, not to `/` or the last one",
+  async (_, broken) => {
+    const hosts = { [BUILD_BOX]: { name: "build box", session: "b" } };
+    const kept = { token: fresh, hosts, last: BUILD_BOX };
+    const e = await env(LINK, kept, fakeHost(), choosing({ compare: "match" }));
+    const working = { ...e };
+    Object.assign(e, broken);
+    const again = await tryAgain(e);
+    expect(again).toEqual({ connect: HOST });
+    // The link's part left the address bar, and nothing put it back or kept it.
+    expect(e.mocks.replaceUrl.mock.calls).toEqual([["/"]]);
+    expect(e.mocks.save).not.toHaveBeenCalled();
+
+    Object.assign(e, working, { url: new URL("https://app.parallax.codes/") });
+    expect(await reach(e, again)).toEqual({ hostId: HOST, name: "studio", session: "session" });
+  },
+);
+
+test("Try again with a sign-in over a minute old signs in for the same computer", async () => {
+  const e = await env(LINK, { token: fresh }, fakeHost(), choosing({ signIn: "signIn" }));
+  e.listHosts = () => Promise.reject(new Paused());
+  const again = await tryAgain(e);
+  e.now = () => NOW + 60_000;
+  expect(await reach(e, again)).toBeUndefined();
+  expect(e.mocks.navigate.mock.calls).toEqual([
+    [`https://clerk.parallax.codes/oauth/authorize?c=${HOST}`],
+  ]);
+});
+
+test.each<[string, FlowEnv["listHosts"]]>([
+  ["the account doesn't have the computer", async () => []],
+  ["Parallax Connect refused the sign-in", () => Promise.reject(new Refused(401, "relay"))],
+])("when %s, Try again signs in first, however fresh the last one is", async (_, listHosts) => {
+  const e = await env(LINK, { token: fresh }, fakeHost(), choosing({ signIn: "signIn" }));
+  e.listHosts = listHosts;
+  const again = await tryAgain(e);
+  expect(await reach(e, again)).toBeUndefined();
+  expect(e.screens.at(-1)).toEqual({ kind: "signIn", again: false });
+  expect(e.mocks.navigate.mock.calls).toEqual([
+    [`https://clerk.parallax.codes/oauth/authorize?c=${HOST}`],
+  ]);
+});
+
+test("Try again after a sign-in that didn't finish signs in for the same computer", async () => {
+  const callback = "https://app.parallax.codes/oauth/callback?error=access_denied&state=s";
+  const e = await env(callback, {}, fakeHost(), choosing({ signIn: "signIn" }));
+  const finish = vi.fn(() => Promise.reject(new UnfinishedSignIn("cancelled", HOST)));
+  e.finishSignIn = finish;
+  const again = await tryAgain(e);
+  expect(again).toEqual({ connect: HOST });
+  // `url` still names the callback, which the next try doesn't read again.
+  expect(await reach(e, again)).toBeUndefined();
+  expect(finish).toHaveBeenCalledOnce();
+  expect(e.mocks.navigate.mock.calls).toEqual([
+    [`https://clerk.parallax.codes/oauth/authorize?c=${HOST}`],
+  ]);
+});
+
+test("Try again after the connection drops waits on for the request whose codes matched", async () => {
+  const host = fakeHost();
+  const e = await env(LINK, { token: fresh }, host, choosing({ compare: "match" }));
+  let down = true;
+  e.post = () => (path, headers, body) =>
+    down && "wait" in body ? Promise.reject(new Error("gone")) : host.post(path, headers, body);
+  const again = await tryAgain(e);
+
+  down = false;
+  const before = { calls: host.calls.length, screens: e.screens.length };
+  // Waiting for Allow can outlast a fresh sign-in, and needs no new one.
+  e.now = () => NOW + 300_000;
+  expect(await reach(e, again)).toEqual({ hostId: HOST, name: "studio", session: "session" });
+  expect(host.calls.slice(before.calls)).toEqual([
+    { path: "/api/auth/approval", body: { request: "r1", wait: true } },
+  ]);
+  expect(e.screens.slice(before.screens)).toEqual([{ kind: "waiting", name: "studio" }]);
+  expect(e.state.hosts[HOST]).toEqual({ name: "studio", session: "session" });
+});
+
+test("Try again after the computer ended the request asks with a new one", async () => {
+  const host = fakeHost();
+  const e = await env(LINK, { token: fresh }, host, choosing({ compare: "match" }));
+  e.post = () => async (path, headers, body) =>
+    "wait" in body ? { status: 401, json: {} } : host.post(path, headers, body);
+  expect(await tryAgain(e)).toEqual({ connect: HOST });
+});
+
+/** A computer that reveals `value`, which isn't the one it committed to. */
+const revealing = (value: string) => async (path: string) => ({
+  status: 202,
+  json: path === "/api/auth/account" ? { request: "r1", commitment: "c" } : { value },
+});
+
+test.each<[string, Partial<FlowEnv>]>([
+  ["a link that names no computer", { url: new URL("https://app.parallax.codes/#connect=../x") }],
+  ["a sign-in from elsewhere", { url: new URL("https://app.parallax.codes/oauth/callback") }],
+  ["codes that don't match", {}],
+  [
+    "a computer that shows no code",
+    { post: () => async () => ({ status: 200, json: { accessToken: "session" } }) },
+  ],
+  [
+    "a computer that shows no code and sends no session",
+    { post: () => async () => ({ status: 200, json: {} }) },
+  ],
+  ["a computer whose value isn't the one it committed to", { post: () => revealing("AAAA") }],
+  ["a computer whose value isn't base64", { post: () => revealing("*") }],
+])("Try again after %s names no computer", async (_, change) => {
+  const e = await env(LINK, { token: fresh }, fakeHost(), choosing({ compare: "noMatch" }));
+  e.finishSignIn = () => Promise.reject(new UnfinishedSignIn("not from here"));
+  Object.assign(e, change);
+  expect(await tryAgain(e)).toBeUndefined();
 });
 
 // Further computers (PLX-1655).

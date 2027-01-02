@@ -13,8 +13,8 @@ import type { Action, Screen } from "./Boot";
 import type { HostedBuild } from "./builds";
 import { Paused } from "./paused";
 import { Refused, type Listed } from "./wire";
-import type { Token } from "./oauth";
-import { signIn, SignInError, type Post } from "./signIn";
+import { UnfinishedSignIn, type Token } from "./oauth";
+import { signIn, SignInError, UnprovenError, type Post, type Waiting } from "./signIn";
 import type { Kept } from "./store";
 
 /** A computer the app may use now. */
@@ -22,6 +22,22 @@ export interface Reached {
   hostId: string;
   name: string;
   session: string;
+}
+
+/**
+ * What Try again goes on with. The link's part left the address bar as the page read it, so only
+ * this page's memory has it, until the user tries again or the page goes.
+ */
+export interface Again {
+  /** The computer the try was for. */
+  connect: string;
+  /** Signs in first, since Parallax Connect refused that try's account or sign-in. */
+  signIn?: boolean;
+  /**
+   * The request that waits for Allow, its code confirmed. The computer takes no second one from
+   * this browser meanwhile.
+   */
+  waiting?: Waiting & { name: string };
 }
 
 /** What the flow runs on: the page, the browser's storage, Clerk, and the relay. */
@@ -36,6 +52,8 @@ export interface FlowEnv {
   navigate(url: string): void;
   /** Replaces the address bar's path and fragment without loading. */
   replaceUrl(path: string): void;
+  /** Runs the steps again in this page, as `reach` with `again`. */
+  retry(again: Again): void;
   authorizeUrl(connect: string | undefined): Promise<string>;
   finishSignIn(callback: URL): Promise<Token & { connect?: string }>;
   listHosts(token: string): Promise<Listed[]>;
@@ -143,29 +161,40 @@ export async function openComputer(env: OpenEnv, hostId: string): Promise<void> 
 /** The host id a `#connect=<hostId>` link names, if any. */
 export const linkedHost = (hash: string): string | undefined => /^#connect=(.*)$/.exec(hash)?.[1];
 
-/** Shows why it stopped. Trying again loads the page anew. */
-function fail(env: FlowEnv, message: string, values?: Record<string, string | number>): undefined {
+/**
+ * Shows why it stopped. Trying again goes on with `again`. Without it, no computer is known, or the
+ * one that answered isn't to be trusted, so the page loads anew without the link.
+ */
+function fail(
+  env: FlowEnv,
+  again: Again | undefined,
+  message: string,
+  values?: Record<string, string | number>,
+): undefined {
   void env
     .show({ kind: "failed", message, ...(values && { values }) })
-    .then(() => env.navigate("/"));
+    .then(() => (again ? env.retry(again) : env.navigate("/")));
   return undefined;
 }
 
 /**
- * Runs the steps until a computer is reached, which it resolves to. Resolves to undefined when the
- * page leaves, for Clerk, or waits on the user, who tries again by reloading.
+ * Runs the steps until a computer is reached, which it resolves to: the one `again` names, or else
+ * the page's link. Resolves to undefined when the page leaves, for Clerk, or waits on the user,
+ * whose Try again runs them with a new `again`.
  */
-export async function reach(env: FlowEnv): Promise<Reached | undefined> {
+export async function reach(env: FlowEnv, again?: Again): Promise<Reached | undefined> {
   const kept = await env.load();
   let connect: string | undefined;
-  if (env.url.pathname === "/oauth/callback") {
+  if (again) connect = again.connect;
+  else if (env.url.pathname === "/oauth/callback") {
     try {
       const { connect: named, ...token } = await env.finishSignIn(env.url);
       kept.token = token;
       await env.save(kept);
       connect = named;
     } catch (error) {
-      return fail(env, (error as Error).message);
+      const named = error instanceof UnfinishedSignIn ? error.connect : undefined;
+      return fail(env, named ? { connect: named } : undefined, (error as Error).message);
     } finally {
       env.replaceUrl("/");
     }
@@ -178,20 +207,24 @@ export async function reach(env: FlowEnv): Promise<Reached | undefined> {
     void env.show({ kind: "link" });
     return undefined;
   }
-  if (!HOST_ID.test(hostId)) return fail(env, msg("That link doesn't name a Parallax computer."));
+  if (!HOST_ID.test(hostId))
+    return fail(env, undefined, msg("That link doesn't name a Parallax computer."));
   const confirmed = kept.hosts[hostId];
   const now = env.now();
-  const token = kept.token && kept.token.expiresAt - now > MIN_LEFT_MS ? kept.token : undefined;
+  const usable = !again?.signIn && !!kept.token && kept.token.expiresAt - now > MIN_LEFT_MS;
+  const token = usable ? kept.token : undefined;
   if (confirmed?.session && token) {
     if (kept.last !== hostId) await env.save({ ...kept, last: hostId });
     return { hostId, name: confirmed.name, session: confirmed.session };
   }
+  if (again?.waiting) return allow(env, kept, hostId, again.waiting);
   // A sign-in at a computer needs a token issued within the last minute.
   if (!token || now - token.issuedAt > FRESH_MS) {
     // The token still works at the computers that gave it a session, but not for a new one.
     const further =
       !!token && Object.entries(kept.hosts).some(([id, host]) => id !== hostId && host.session);
-    const screen: Screen = { kind: "signIn", again: !!kept.token, ...(further && { further }) };
+    const ended = !!kept.token && !again?.signIn;
+    const screen: Screen = { kind: "signIn", again: ended, ...(further && { further }) };
     if ((await env.show(screen)) !== "signIn") return undefined;
     env.navigate(await env.authorizeUrl(hostId));
     return undefined;
@@ -199,9 +232,15 @@ export async function reach(env: FlowEnv): Promise<Reached | undefined> {
   void env.show({ kind: "connecting", ...(confirmed && { name: confirmed.name }) });
   try {
     const listed = (await env.listHosts(token.token)).find((host) => host.hostId === hostId);
-    if (!listed) return fail(env, msg("That computer isn't on the account you signed in with."));
+    if (!listed)
+      return fail(
+        env,
+        { connect: hostId, signIn: true },
+        msg("That computer isn't on the account you signed in with."),
+      );
     const name = confirmed?.name ?? listed.name;
-    if (!listed.online) return fail(env, msg("{{name}} is offline or asleep."), { name });
+    if (!listed.online)
+      return fail(env, { connect: hostId }, msg("{{name}} is offline or asleep."), { name });
     void env.show({ kind: "connecting", name });
     const signed = await signIn(
       env.post(token.token, hostId),
@@ -211,38 +250,69 @@ export async function reach(env: FlowEnv): Promise<Reached | undefined> {
       env.label,
       trusted(kept, hostId),
     );
-    let session: string;
-    if ("session" in signed) session = signed.session;
-    else {
-      if ((await env.show({ kind: "compare", name, code: signed.code })) !== "match") {
-        await signed.deny();
-        return fail(
-          env,
-          msg("This browser didn't connect to {{name}}, since the codes didn't match."),
-          { name },
-        );
-      }
-      void env.show({ kind: "waiting", name });
-      session = await signed.allowed();
-    }
-    kept.hosts = { ...kept.hosts, [hostId]: { ...confirmed, name, session } };
-    kept.last = hostId;
-    await env.save(kept);
-    return { hostId, name, session };
-  } catch (error) {
-    if (error instanceof SignInError) return fail(env, error.message, error.values);
-    // By the time it's back, this needs a new sign-in, which only the user can start.
-    if (error instanceof Paused)
+    if ("session" in signed) return await keep(env, kept, { hostId, name, ...signed });
+    if ((await env.show({ kind: "compare", name, code: signed.code })) !== "match") {
+      await signed.deny();
       return fail(
         env,
-        msg(
-          "Parallax Connect is paused. Try again later. Your computers keep working, and the Parallax app still reaches them on the same network.",
-        ),
+        undefined,
+        msg("This browser didn't connect to {{name}}, since the codes didn't match."),
+        { name },
       );
-    if (error instanceof Refused)
-      return fail(env, relayProblem(error.status), { status: error.status });
-    return fail(env, msg("Couldn't reach that computer."));
+    }
+    return await allow(env, kept, hostId, { ...signed, name });
+  } catch (error) {
+    return stopped(env, error, { connect: hostId });
   }
+}
+
+/** Waits for Allow on the request whose code the user confirmed. */
+async function allow(
+  env: FlowEnv,
+  kept: Kept,
+  hostId: string,
+  waiting: NonNullable<Again["waiting"]>,
+): Promise<Reached | undefined> {
+  const { name } = waiting;
+  void env.show({ kind: "waiting", name });
+  try {
+    return await keep(env, kept, { hostId, name, session: await waiting.allowed() });
+  } catch (error) {
+    return stopped(env, error, { connect: hostId, waiting });
+  }
+}
+
+/** Keeps the session `reached`'s computer gave, for the next page too. */
+async function keep(env: FlowEnv, kept: Kept, reached: Reached): Promise<Reached> {
+  const { hostId, name, session } = reached;
+  kept.hosts = { ...kept.hosts, [hostId]: { ...kept.hosts[hostId], name, session } };
+  kept.last = hostId;
+  await env.save(kept);
+  return reached;
+}
+
+/** Shows what stopped the try. Try again goes on with `again`, as far as the error leaves it. */
+function stopped(env: FlowEnv, error: unknown, again: Again): undefined {
+  const { connect } = again;
+  if (error instanceof SignInError) {
+    const proven = !(error instanceof UnprovenError);
+    return fail(env, proven ? { connect } : undefined, error.message, error.values);
+  }
+  // By the time it's back, this needs a new sign-in, which only the user can start.
+  if (error instanceof Paused)
+    return fail(
+      env,
+      again,
+      msg(
+        "Parallax Connect is paused. Try again later. Your computers keep working, and the Parallax app still reaches them on the same network.",
+      ),
+    );
+  if (error instanceof Refused) {
+    const { status } = error;
+    const next = status === 401 ? { connect, signIn: true } : again;
+    return fail(env, next, relayProblem(status), { status });
+  }
+  return fail(env, again, msg("Couldn't reach that computer."));
 }
 
 /** Why the relay refused, for people, by its status, as `t(problem, { status })` shows it. */
