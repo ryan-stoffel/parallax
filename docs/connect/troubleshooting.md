@@ -40,6 +40,7 @@ Each result names a part: `signIn`, `relay`, `listener`, or `stream` in `check.f
 | `Parallax couldn't reach the relay: this computer's clock is too far off the relay's; set it to the right time` | Set the computer's clock to the right time. |
 | `Parallax couldn't reach the relay: this computer couldn't look up relay.parallax.codes; check its internet connection and any VPN or DNS filter` | This computer's DNS can't find the relay. Check that it's online, then turn off any VPN, DNS filter, or ad blocker that might block `parallax.codes`, or allow that domain in it. |
 | `The relay didn't answer in time.` | Check the internet connection and clock, then check again. |
+| `Parallax Connect is paused. It comes back by itself, and work on this computer and on the same network continues.` | Nothing. To try sooner than this computer does by itself, choose Try again in Settings > Computers. |
 | `plxd isn't connected to the relay.` | Check the internet connection and clock, then check again. |
 | `The relay stopped answering over plxd's connection.` | Check the internet connection and clock, then check again. |
 | `The relay is too old to run this check.` | The relay needs updating, which only its owner can do. Your connection may still work. Check again after that. |
@@ -129,6 +130,7 @@ If several routes failed, it names the part the relay route stopped at. `trace` 
 | `refused` | `the relay didn't take the sign-in` | Sign in again from Profile in the sidebar. |
 | `rateLimited` | `too many requests` | Wait a minute. |
 | `dailyLimit` | `the other computer used today's data through the relay` | The relay takes connections to it again at midnight UTC. Computers on the same network still connect directly. |
+| `paused` | `Parallax Connect is paused` | Nothing. It comes back by itself, and each computer connects again within 10 minutes of that. Work on this computer, on the same network, and over SSH continues. |
 | `busy` | `the other computer has too many connections open` | Close a connection to that computer. It can have 16 open through the relay. |
 | `unreachable` | `nothing answered` | At the sign-in, the relay couldn't reach Clerk to check it: wait until Clerk is back. At the relay, check this computer's network, proxy, and firewall for `relay.parallax.codes`. At the listener, check that the other computer is on and on this network. |
 | `timeout` | `it took too long` | At the relay and the listener, the same. At `access` and `session` the other computer had answered, so read its `plxd.log`. |

@@ -29,6 +29,7 @@ import { logAppEvent } from "./connectionLog";
 import { lacks, listedThoughRemoved } from "./access";
 import { useAccount } from "./Account";
 import { listHosts, relayCap, type AccountHosts, type Gate, type Listed } from "./accountHosts";
+import { connectPause } from "./connectPause";
 import { allowThisPhone, askToAllow, confirmBrowser, confirmDevice, setUpComputer, showConfirm, showWaiting } from "./accountPrompts";
 import { showAlert } from "./dialogStore";
 import { createGuestLink } from "./guestShare";
@@ -472,8 +473,10 @@ export function FleetProvider({
       }
     });
     // A phone that slept may have lost its sockets: check them, or try again now. Coming to the
-    // front, or a network that changed, also lists the account's computers again.
+    // front, or a network that changed, also lists the account's computers again, and asks Parallax
+    // Connect again if it was paused.
     const again = () => {
+      connectPause.end();
       fleet.wake();
       retries.current.clear();
       void discover();
@@ -487,6 +490,8 @@ export function FleetProvider({
       logAppEvent("network", { event: "changed" });
       again();
     });
+    // The user opened the app or signed in.
+    connectPause.end();
     void discover();
     // A computer set up elsewhere changes nothing here. iOS suspends this in the background.
     const look = setInterval(() => void discover(), LOOK_MS);
@@ -536,6 +541,7 @@ export function FleetProvider({
     const m = setup.machines.find((x) => x.id === id);
     if (!accounts || !m?.account) return;
     const { hostId } = m.account;
+    connectPause.end();
     void accounts.resumeAsking();
     setStopped(undefined);
     // With no session anywhere, as after starting over, it asks one computer again, once more.

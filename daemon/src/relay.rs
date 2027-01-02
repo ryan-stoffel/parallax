@@ -50,7 +50,7 @@ use std::time::{Duration, SystemTime};
 use futures_util::{SinkExt as _, StreamExt as _};
 use parallax_protocol::jsonrpc::ErrorObject;
 use parallax_protocol::{
-    AgentOutcome, AgentOutputItem, AgentStatus, ErrorKind, ParallaxEvent, RelayHost,
+    AgentOutcome, AgentOutputItem, AgentStatus, ErrorData, ErrorKind, ParallaxEvent, RelayHost,
     RelayHostsResult, RelaySignResult, RelayStatus, RunId,
 };
 use rustls::pki_types::ServerName;
@@ -126,6 +126,13 @@ const MAX_BACKOFF: Duration = Duration::from_mins(5);
 /// with the same address, which [`Link`] can't see, and until plxd tries again no other device can
 /// reach this computer through the relay (PLX-1941).
 const MAX_OFFLINE_BACKOFF: Duration = Duration::from_secs(30);
+/// How long plxd asks nothing of a relay that says Parallax Connect is paused ([`Error::Paused`]), a
+/// random half to all of it. A pause can last weeks, and every computer waits for the same moment:
+/// this has them all back within 10 minutes of it, spread over at least 5. Settings > Connections
+/// asks at once whatever this says.
+const PAUSED_WAIT: Duration = Duration::from_mins(10);
+/// The relay's code for that.
+const PAUSED: &str = "paused";
 
 /// A connection that lasted this long, past two pings, starts the backoff over, so a link that
 /// worked and then dropped is back within about 1 s, while a client may be waiting (PLX-1547). One
@@ -458,6 +465,7 @@ pub(crate) async fn peer_hosts(daemon: &Daemon) -> Result<RelayHostsResult, Peer
         .map_err(|e| PeerError::Failed(e.to_string()))?;
     let own = key.thumbprint();
     let relay = &daemon.relay;
+    relay.unless_paused()?;
     let mut retried = false;
     let body = loop {
         let header = format!("{PEER_HEADER}: {}\r\n", peer_proof(&key, relay, "hosts"));
@@ -483,7 +491,7 @@ pub(crate) async fn peer_hosts(daemon: &Daemon) -> Result<RelayHostsResult, Peer
             Ok((status, _, _)) => {
                 return Err(PeerError::Failed(format!("the relay answered {status}")));
             }
-            Err(error) => return Err(PeerError::Failed(cant_reach(&error))),
+            Err(error) => return Err(relay.peer_failed(&error)),
         }
     };
     Ok(RelayHostsResult {
@@ -507,6 +515,7 @@ pub(crate) async fn peer_stream(daemon: &Daemon, host_id: &str) -> Result<Duplex
     let relay = &daemon.relay;
     let path = format!("/v1/hosts/{host_id}/connect");
     let route = format!("connect/{host_id}");
+    relay.unless_paused()?;
     let mut retried = false;
     let mut socket = loop {
         let proof = peer_proof(&key, relay, &route);
@@ -519,7 +528,7 @@ pub(crate) async fn peer_stream(daemon: &Daemon, host_id: &str) -> Result<Duplex
             Err((Some(404), _)) => return Err(PeerError::NotOnAccount),
             Err((Some(503), _)) => return Err(PeerError::Offline),
             Err((Some(429), _)) => return Err(PeerError::Limited),
-            Err((_, error)) => return Err(PeerError::Failed(cant_reach(&error))),
+            Err((_, error)) => return Err(relay.peer_failed(&error)),
         }
     };
     // The relay says so once the host joined the stream, which one with `remote` off never does.
@@ -537,15 +546,29 @@ pub(crate) async fn peer_stream(daemon: &Daemon, host_id: &str) -> Result<Duplex
 /// The status while plxd has no link to the relay and keeps trying. The LAN, Tailscale, and this
 /// computer's own connections to others may work meanwhile, so it says so.
 fn offline(error: &Error) -> String {
-    format!(
-        "{}. It keeps trying, and connections that don't use the relay may still work.",
-        cant_reach(error)
-    )
+    let why = cant_reach(error);
+    if matches!(error, Error::Paused) {
+        return why;
+    }
+    format!("{why}. It keeps trying, and connections that don't use the relay may still work.")
 }
 
 /// What a relay call answers when it couldn't reach the relay.
 fn cant_reach(error: &Error) -> String {
-    format!("Parallax couldn't reach the relay: {error}")
+    match error {
+        Error::Paused => error.to_string(),
+        _ => format!("Parallax couldn't reach the relay: {error}"),
+    }
+}
+
+/// [`cant_reach`] as an app reads it. `detail.paused` says that Parallax Connect is paused, which an
+/// app from before PLX-2017 shows as the relay being down.
+fn unreachable(error: &Error) -> ErrorObject {
+    let kind = ErrorKind::RelayUnreachable;
+    let detail = matches!(error, Error::Paused).then(|| json!({ PAUSED: true }));
+    let mut answer = ErrorObject::parallax(kind, cant_reach(error));
+    answer.data = serde_json::to_value(ErrorData { kind, detail }).ok();
+    answer
 }
 
 /// A JSON `GET` of `path` at `url`, with no credential, such as Clerk's JWKS (0091): its status,
@@ -613,7 +636,12 @@ async fn request(
         };
         answer.extend_from_slice(&chunk[..read]);
         if let Some(parsed) = parse_response(&answer, read == 0) {
-            return parsed;
+            let parsed = parsed?;
+            if parsed.1["error"] == PAUSED {
+                crate::attempt::relay_refused(Some(PAUSED));
+                return Err(Error::Paused);
+            }
+            return Ok(parsed);
         }
         if read == 0 {
             return Err(Error::Protocol(
@@ -661,11 +689,27 @@ fn parse_response(answer: &[u8], ended: bool) -> Option<Result<Answer, Error>> {
         let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
         digits.parse().ok().map(Duration::from_secs)
     });
-    Some(Ok((
-        status,
-        serde_json::from_slice(&body).unwrap_or(Value::Null),
-        max_age,
-    )))
+    let body = if status >= 400 && edge_paused(&body) {
+        json!({ "error": PAUSED })
+    } else {
+        serde_json::from_slice(&body).unwrap_or(Value::Null)
+    };
+    Some(Ok((status, body, max_age)))
+}
+
+/// Whether `body`, which came with a refusal, is the error 1103 that Cloudflare answers in the
+/// relay's place while it doesn't run Workers, as at a spending limit. Its docs give no status for
+/// it, and say that it can be text, JSON or a page. Its own sample,
+/// <https://www.cloudflare.com/cdn-cgi/error/1103>, is the text `error code: 1103`.
+/// `connectPause.ts` has the same rule.
+fn edge_paused(body: &[u8]) -> bool {
+    let letters: Vec<u8> = body
+        .iter()
+        .filter(|byte| byte.is_ascii_alphanumeric())
+        .map(u8::to_ascii_lowercase)
+        .collect();
+    let code = b"errorcode1103";
+    letters.windows(code.len()).any(|part| part == code)
 }
 
 /// A chunked body's bytes.
@@ -827,8 +871,10 @@ async fn upgrade_over(
                 return (None, error);
             };
             let status = response.status().as_u16();
-            crate::attempt::relay_refused(refusal(&response).as_deref());
+            let code = refusal(&response);
+            crate::attempt::relay_refused(code.as_deref());
             let error = match status {
+                _ if code.as_deref() == Some(PAUSED) => Error::Paused,
                 404 => Error::Refused,
                 401 => match relay_clock(&response) {
                     Some(relay_ms) => Error::Clock(relay_ms),
@@ -850,9 +896,10 @@ async fn upgrade_over(
 }
 
 /// The code in the relay's answer to an upgrade it refused, `{"error": code}`. `response` holds only
-/// what came with its head. That can be none of the body or a part, and then a 503 typed as JSON is
-/// still the relay's: `host_offline` is the only one it answers an upgrade with. It can also be more
-/// than the body, as `wrangler dev` answers a frame sent right behind the request as a second one.
+/// what came with its head. That can be none of the body or a part, and then a 503 or a 500 typed as
+/// JSON is still the relay's: `host_offline` and `paused` are the only ones it answers an upgrade
+/// with. It can also be more than the body, as `wrangler dev` answers a frame sent right behind the
+/// request as a second one.
 fn refusal(response: &tungstenite::http::Response<Option<Vec<u8>>>) -> Option<String> {
     let says = |name, value: &str| {
         let header = response.headers().get(name).and_then(|h| h.to_str().ok());
@@ -862,14 +909,21 @@ fn refusal(response: &tungstenite::http::Response<Option<Vec<u8>>>) -> Option<St
     if says("transfer-encoding", "chunked") {
         body = dechunk(&body);
     }
+    if edge_paused(&body) {
+        return Some(PAUSED.to_owned());
+    }
     match serde_json::Deserializer::from_slice(&body)
         .into_iter::<Value>()
         .next()
     {
         Some(Ok(answer)) => answer["error"].as_str().map(str::to_owned),
         Some(Err(error)) if !error.is_eof() => None,
-        _ => (response.status() == 503 && says("content-type", "application/json"))
-            .then(|| "host_offline".to_owned()),
+        _ if !says("content-type", "application/json") => None,
+        _ => match response.status().as_u16() {
+            503 => Some("host_offline".to_owned()),
+            500 => Some(PAUSED.to_owned()),
+            _ => None,
+        },
     }
 }
 
@@ -1490,6 +1544,8 @@ pub(crate) struct Relay {
     /// refused a proof for its time. Proofs are signed by the relay's clock from then on.
     clock_offset: AtomicI64,
     status: Mutex<Status>,
+    /// While Parallax Connect is paused, when plxd next asks it for something on its own.
+    paused_until: Mutex<Option<Instant>>,
     /// Counts what may have changed the account's list since an app read it: the relay's word that it
     /// did, and each loss of the link that word comes on (PLX-2016).
     pub(crate) hosts_version: watch::Sender<u64>,
@@ -1623,6 +1679,7 @@ impl Relay {
             guests_changed: Notify::new(),
             clock_offset: AtomicI64::new(0),
             status: Mutex::default(),
+            paused_until: Mutex::default(),
             hosts_version: watch::channel(0).0,
             reports: Reports::default(),
             heard_at: AtomicI64::new(0),
@@ -1711,6 +1768,40 @@ impl Relay {
     /// The account's list may have changed: answers each `relay/hostsChanged` that waits.
     fn hosts_changed(&self) {
         self.hosts_version.send_modify(|version| *version += 1);
+    }
+
+    /// Parallax Connect is paused: how long until plxd asks it again on its own.
+    fn pause(&self) -> Duration {
+        let wait = jittered(PAUSED_WAIT);
+        *lock(&self.paused_until) = Some(Instant::now() + wait);
+        wait
+    }
+
+    fn is_paused(&self) -> bool {
+        lock(&self.paused_until).is_some()
+    }
+
+    /// The relay isn't paused, or can't be asked. Answers whether it was.
+    fn resume(&self) -> bool {
+        lock(&self.paused_until).take().is_some()
+    }
+
+    /// Spares a paused relay what plxd asks for its own links to other computers, which try often.
+    fn unless_paused(&self) -> Result<(), PeerError> {
+        match *lock(&self.paused_until) {
+            Some(until) if Instant::now() < until => {
+                Err(PeerError::Failed(Error::Paused.to_string()))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Why a link to another computer failed, with a pause kept for the next ones.
+    fn peer_failed(&self, error: &Error) -> PeerError {
+        if matches!(error, Error::Paused) {
+            self.pause();
+        }
+        PeerError::Failed(cant_reach(error))
     }
 
     fn get(&self) -> Status {
@@ -1905,10 +1996,7 @@ pub(crate) async fn register(
             "The relay answered {status}: {}",
             body["error"].as_str().unwrap_or("no reason")
         ))),
-        Err(error) => Err(ErrorObject::parallax(
-            ErrorKind::RelayUnreachable,
-            cant_reach(&error),
-        )),
+        Err(error) => Err(unreachable(&error)),
     }
 }
 
@@ -1949,13 +2037,12 @@ pub(crate) async fn hosts(daemon: &Daemon, token: &str) -> Result<RelayHostsResu
                 "The relay answered {status}."
             )));
         }
-        Err(error) => {
-            return Err(ErrorObject::parallax(
-                ErrorKind::RelayUnreachable,
-                cant_reach(&error),
-            ));
-        }
+        Err(error) => return Err(unreachable(&error)),
     };
+    // The app asked sooner than this computer's own link would have.
+    if relay.resume() {
+        relay.changed.notify_one();
+    }
     if !body["hosts"].is_array() {
         return Err(ErrorObject::invalid_params(
             "The relay's answer didn't list any hosts.",
@@ -2324,7 +2411,12 @@ pub(crate) async fn run(daemon: Arc<Daemon>, stop: CancellationToken) {
                     problem: Some(offline(&error)),
                     ..Status::default()
                 });
-                Some(backoff(failures, longest))
+                Some(if matches!(error, Error::Paused) {
+                    relay.pause()
+                } else {
+                    relay.resume();
+                    backoff(failures, longest)
+                })
             }
         };
         tokio::select! {
@@ -2350,11 +2442,16 @@ fn longest_wait(ended: &Result<Ended, Error>) -> Duration {
 }
 
 /// The wait after `failures` failures in a row: doubling from [`FIRST_BACKOFF`] up to `longest`,
-/// then a random half to all of it, so hosts don't reconnect in step.
+/// then [`jittered`], so hosts don't reconnect in step.
 fn backoff(failures: u32, longest: Duration) -> Duration {
     let full = FIRST_BACKOFF
         .saturating_mul(1 << failures.saturating_sub(1).min(16))
         .min(longest);
+    jittered(full)
+}
+
+/// A random half to all of `full`.
+fn jittered(full: Duration) -> Duration {
     let mut random = [0; 4];
     let _ = getrandom::fill(&mut random);
     let fraction = f64::from(u32::from_le_bytes(random)) / f64::from(u32::MAX);
@@ -2487,6 +2584,7 @@ async fn connected(
 /// told it on an earlier connection stops counting first ([`reports`]).
 fn now_connected(daemon: &Daemon, host_id: &str, checks: bool, turn: bool) -> Instant {
     info!(%host_id, "connected to the relay");
+    daemon.relay.resume();
     daemon.relay.reports.start();
     daemon.remote.access.now_unanswered(BTreeMap::new());
     let since = Instant::now();
@@ -4607,10 +4705,15 @@ mod tests {
                     "HTTP/1.1 {status}\r\nContent-Type: {typed}\r\nContent-Length: {}\r\n\r\n",
                     body.len()
                 );
-                // The body comes in a packet of its own, as the real relay's does.
-                tcp.write_all(head.as_bytes()).await.unwrap();
-                time::sleep(Duration::from_millis(20)).await;
-                tcp.write_all(body.as_bytes()).await.unwrap();
+                // The body comes in a packet of its own, as the real relay's does, and not
+                // Cloudflare's own error's.
+                if body.starts_with("error code") {
+                    tcp.write_all((head + body).as_bytes()).await.unwrap();
+                } else {
+                    tcp.write_all(head.as_bytes()).await.unwrap();
+                    time::sleep(Duration::from_millis(20)).await;
+                    tcp.write_all(body.as_bytes()).await.unwrap();
+                }
                 let _ = tcp.shutdown().await;
                 let _ = tcp.read_to_end(&mut Vec::new()).await;
             }
@@ -4635,6 +4738,7 @@ mod tests {
         const PAGE: (&str, &str) = ("text/html", "<html>host_offline</html>");
         let unasked = ("500 Internal Server Error", PAGE.0, PAGE.1);
         let unauthorized = ("401 Unauthorized", JSON, r#"{"error":"unauthorized"}"#);
+        let paused = ("500 Internal Server Error", JSON, r#"{"error":"paused"}"#);
         for (connect, tickets, expected) in [
             (
                 (
@@ -4651,6 +4755,22 @@ mod tests {
                 "relay: failed",
             ),
             (("403 Forbidden", PAGE.0, PAGE.1), unasked, "relay: failed"),
+            (paused, unasked, "relay: paused"),
+            (unauthorized, paused, "relay: paused"),
+            (
+                ("500 Internal Server Error", "text/plain", PAUSED_PAGE),
+                unasked,
+                "relay: paused",
+            ),
+            (
+                (
+                    "500 Internal Server Error",
+                    "text/plain",
+                    "error code: 1101\n",
+                ),
+                unasked,
+                "relay: failed",
+            ),
             (unauthorized, unauthorized, "signIn: refused"),
             // Clerk is down: the upgrade says only 401, and the ticket's answer says why.
             (
@@ -4673,6 +4793,106 @@ mod tests {
             assert_eq!(stop, expected, "{connect:?} {tickets:?}");
             assert_eq!(ids, [Some("0123456789abcdef".to_owned())]);
         }
+    }
+
+    /// What Cloudflare answers in the relay's place at the account's limit for Workers.
+    const PAUSED_PAGE: &str = "error code: 1103\n";
+
+    /// A daemon with `relay` on, whose relay answers each request with what `answers` holds then, as
+    /// a status line's end and a body: the daemon, what it's asked, and the folder it keeps.
+    async fn answered_by(
+        answers: Arc<Mutex<(&'static str, &'static str)>>,
+    ) -> (Arc<Daemon>, Arc<Mutex<Vec<String>>>, tempfile::TempDir) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut daemon = Daemon::for_tests(dir.path(), 10, Duration::from_secs(90));
+        Arc::get_mut(&mut daemon).unwrap().relay.url =
+            format!("http://{}", listener.local_addr().unwrap());
+        let never = CancellationToken::new();
+        let on = daemon.store.run(&never, |db| {
+            db.set_relay(true)
+                .map_err(|e| crate::store::store_error(&e))
+        });
+        on.await.unwrap();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&asked);
+        tokio::spawn(async move {
+            while let Ok((mut tcp, _)) = listener.accept().await {
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    request.push(tcp.read_u8().await.unwrap());
+                }
+                let request = String::from_utf8(request).unwrap();
+                let (status, body) = *answers.lock().unwrap();
+                let answer = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                tcp.write_all(answer.as_bytes()).await.unwrap();
+                let path = request.split(' ').nth(1).unwrap();
+                seen.lock().unwrap().push(path.to_owned());
+            }
+        });
+        (daemon, asked, dir)
+    }
+
+    #[tokio::test]
+    async fn a_paused_relay_is_left_alone_until_an_app_finds_it_back() {
+        let answers = Arc::new(Mutex::new(("500 Internal Server Error", PAUSED_PAGE)));
+        let (daemon, asked, _dir) = answered_by(Arc::clone(&answers)).await;
+        let stop = CancellationToken::new();
+        let link = tokio::spawn(run(Arc::clone(&daemon), stop.clone()));
+        let links = || {
+            asked
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|p| p.ends_with("/host"))
+                .count()
+        };
+        let linked = async |count: usize| {
+            while links() < count {
+                time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        time::timeout(Duration::from_secs(10), linked(1))
+            .await
+            .unwrap();
+        // A relay that's out of reach is asked again within 1 s, then 2.
+        time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(links(), 1);
+        assert_eq!(
+            daemon.relay.status().problem,
+            Some(Error::Paused.to_string())
+        );
+        // Nor do its links to other computers ask.
+        for _ in 0..2 {
+            let error = peer_hosts(&daemon).await.unwrap_err().to_string();
+            assert_eq!(error, Error::Paused.to_string());
+            peer_stream(&daemon, "h").await.unwrap_err();
+        }
+        assert_eq!(asked.lock().unwrap().len(), 1);
+
+        // The user's app asks whenever they do, and while it's paused wakes nothing.
+        hosts(&daemon, "tok").await.unwrap_err();
+        assert!(daemon.relay.is_paused());
+        *answers.lock().unwrap() = ("200 OK", r#"{"hosts":[]}"#);
+        hosts(&daemon, "tok").await.unwrap();
+        time::timeout(Duration::from_secs(10), linked(2))
+            .await
+            .unwrap();
+        assert!(peer_hosts(&daemon).await.is_ok());
+        stop.cancel();
+        link.await.unwrap();
+    }
+
+    #[test]
+    fn a_paused_relay_is_asked_again_within_minutes_and_not_by_all_at_once() {
+        let relay = Relay::new(String::new());
+        let waits: Vec<_> = (0..50).map(|_| relay.pause()).collect();
+        let (soonest, latest) = (waits.iter().min().unwrap(), waits.iter().max().unwrap());
+        assert!(*soonest >= PAUSED_WAIT / 2 && *latest <= PAUSED_WAIT);
+        assert!(*latest > *soonest + PAUSED_WAIT / 10, "{waits:?}");
     }
 
     #[test]
@@ -4707,6 +4927,25 @@ mod tests {
         assert_eq!(code(503, &[json], "{\"error\":\"host"), offline);
         assert_eq!(code(429, &[json], ""), None);
         assert_eq!(code(503, &[("content-type", "text/html")], ""), None);
+        let paused = Some("paused".to_owned());
+        assert_eq!(code(500, &[json], r#"{"error":"paused"}"#), paused);
+        assert_eq!(code(500, &[json], ""), paused);
+        // Cloudflare's own error, in any of its forms and with any status.
+        for (status, page) in [
+            (500, PAUSED_PAGE),
+            (403, PAUSED_PAGE),
+            (429, PAUSED_PAGE),
+            (
+                503,
+                r#"{"title":"Error 1103","status":503,"error_code":1103}"#,
+            ),
+            (530, r#"<html><span class="cf-error-code">1103</span>"#),
+        ] {
+            assert_eq!(code(status, &[], page), paused, "{status} {page}");
+            assert_eq!(code(status, &[json], page), paused, "{status} {page}");
+        }
+        assert_eq!(code(500, &[], "error code: 1101\n"), None);
+        assert_eq!(code(500, &[], ""), None);
         assert_eq!(
             code(503, &[json], r#"{"message":"no healthy upstream"}"#),
             None

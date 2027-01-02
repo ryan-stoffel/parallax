@@ -2,6 +2,7 @@ import { t } from "i18next";
 import { createHash, createPublicKey, verify } from "node:crypto";
 
 import type { Carried, DeviceIcon, KeyStanding, Outage } from "../preload/bridge";
+import type { ConnectPause } from "../protocol/connectPause";
 import type {
   AccessState,
   RelayHost,
@@ -179,8 +180,9 @@ export function mergeListed(
 
 /** What a failed `relay/hosts` says is down, from plxd's error kind. Undefined for anything else. */
 export function outageOf(error: { data?: unknown }): Outage | undefined {
-  const { kind } = (error.data ?? {}) as { kind?: unknown };
-  return kind === "relayUnreachable" ? "relay" : kind === "clerkUnreachable" ? "clerk" : undefined;
+  const { kind, detail } = (error.data ?? {}) as { kind?: unknown; detail?: { paused?: unknown } };
+  if (kind === "relayUnreachable") return detail?.paused === true ? "paused" : "relay";
+  return kind === "clerkUnreachable" ? "clerk" : undefined;
 }
 
 /**
@@ -205,10 +207,13 @@ export class NoticeWatch<T extends string> {
 
   constructor(private readonly changed: () => void) {}
 
-  /** One read: the problem it found, if any. One that doesn't count can only end the notice. */
-  read(found: T | undefined, counts = true): void {
-    if (found && !counts) return;
-    this.failed = found ? this.failed + 1 : 0;
+  /**
+   * One read: the problem it found, if any. One that doesn't count can only end the notice. One
+   * that's `sure` is no blip, so it shows at once.
+   */
+  read(found: T | undefined, counts = true, sure = false): void {
+    if (found && !counts && !sure) return;
+    this.failed = !found ? 0 : sure ? OUTAGE_READS : this.failed + 1;
     const next = this.failed >= OUTAGE_READS ? found : undefined;
     if (next === this.current) return;
     this.current = next;
@@ -496,17 +501,36 @@ export class Rest {
   }
 }
 
-/** The rest of the relay route among a connection's `routes`. Its direct ones keep their pace. */
+/**
+ * The rest of the relay route among a connection's `routes`, which Parallax Connect's `pause` starts
+ * too. Its direct ones keep their pace.
+ */
 export class RelayRest extends Rest {
-  constructor(private readonly routes: () => string[]) {
+  /** Whether the last dial left the relay out. */
+  private leftOut = false;
+
+  constructor(
+    private readonly routes: () => string[],
+    readonly pause: ConnectPause,
+  ) {
     super();
+  }
+
+  override get on(): boolean {
+    return this.pause.on || super.on;
+  }
+
+  /** Whether the pause kept the last dial from the relay. */
+  get paused(): boolean {
+    return this.pause.on && this.leftOut;
   }
 
   /** The routes a dial starting now tries: never none, which would stop the connection for good. */
   dial(): string[] {
     const routes = this.routes();
     const direct = routes.filter((route) => !isRelay(route));
-    if (this.on && direct.length) return direct;
+    this.leftOut = this.on && direct.length > 0 && direct.length < routes.length;
+    if (this.leftOut) return direct;
     if (direct.length < routes.length) this.tried();
     return routes;
   }

@@ -5,6 +5,7 @@
 import { RelayTls, type RelayEnd } from "../../../../../packages/relay-tls/src/relay-tls";
 import type { HostedBuild } from "./builds";
 import { accept, proof, randomBytes } from "./crypto";
+import { askRelay } from "./paused";
 import {
   concat,
   encodeFrame,
@@ -23,9 +24,8 @@ import {
 
 /** The account's hosts, as the relay lists them. */
 export async function listHosts(build: HostedBuild, token: string): Promise<Listed[]> {
-  const answer = await fetch(`${build.relay}/v1/hosts`, {
+  const answer = await askRelay(build.relay, "/v1/hosts", {
     headers: { Authorization: `Bearer ${token}` },
-    credentials: "omit",
   });
   if (!answer.ok) throw new Refused(answer.status, "relay");
   const body = (await answer.json()) as { hosts?: Listed[]; removed?: string[] };
@@ -38,10 +38,9 @@ export async function listHosts(build: HostedBuild, token: string): Promise<List
  * host proved its key, or as 0-RTT early data when a ticket from earlier allows it.
  */
 async function connect(build: HostedBuild, token: string, hostId: string, first: Uint8Array) {
-  const answer = await fetch(`${build.relay}/v1/hosts/${hostId}/tickets`, {
+  const answer = await askRelay(build.relay, `/v1/hosts/${hostId}/tickets`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
-    credentials: "omit",
   });
   const { ticket } = (await answer.json().catch(() => ({}))) as { ticket?: string };
   if (!answer.ok || !ticket) throw new Refused(answer.status, "relay");

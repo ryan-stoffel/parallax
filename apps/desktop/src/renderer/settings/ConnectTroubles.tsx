@@ -104,6 +104,10 @@ function TroubleRow({
           hereChanged();
           // Whether what this row names is over, so a click always has an answer.
           if (!navigator.onLine) return trouble.title;
+          if (trouble.id === "outage")
+            return typeof (await window.parallax.relayHosts()) === "string"
+              ? trouble.title
+              : undefined;
           if (trouble.id !== "notOnline") return;
           const answer = await window.parallax.request(localId, "remote/sessions", {});
           return "result" in answer && answer.result.relay?.connected ? undefined : trouble.title;

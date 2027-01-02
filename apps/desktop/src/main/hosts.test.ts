@@ -767,6 +767,108 @@ test.each(["relay", "clerk"])(
   },
 );
 
+test("a pause shows at once, and the app's own looks wait minutes, while Try again asks at once (PLX-2017)", async () => {
+  vi.useFakeTimers();
+  try {
+    const { relay, reads } = await followed();
+    const notice = () => fake.sent.get("parallax:connectNotice");
+    const box = accountConnection(studio)!;
+    relay.answer = {
+      error: {
+        code: -32000,
+        message: "Parallax Connect is paused.",
+        data: { kind: "relayUnreachable", detail: { paused: true } },
+      },
+    };
+    await relay.change();
+    expect(relay.asked).toBe(1);
+    expect(notice()).toBe("paused");
+    // Nor do a focus, a network change, or what Settings and Add a computer read on a timer.
+    const nudge = async () => {
+      fake.appEvents.get("browser-window-focus")!();
+      await fake.handlers.get("parallax:network")!({}, "change");
+      await fake.handlers.get("parallax:discoverAccount")!();
+      return fake.handlers.get("parallax:relayHosts")!();
+    };
+    expect(await nudge()).toBe("Parallax Connect is paused");
+    expect(await reads(4.9)).toBe(0);
+    // The open connection is left alone.
+    expect([box.disposed, box.reconnect.mock.calls.length]).toEqual([false, 0]);
+
+    const tryAgain = async () => {
+      await fake.handlers.get("parallax:retry")!({}, "local");
+      await fake.handlers.get("parallax:discoverAccount")!();
+    };
+    const { asked } = relay;
+    await tryAgain();
+    expect(relay.asked).toBe(asked + 1);
+    expect(notice()).toBe("paused");
+    await nudge();
+    expect(await reads(4.9)).toBe(0);
+
+    // It's back. Within 10 minutes the app finds out, and dials the computers that wait.
+    box.set({ status: "connecting" });
+    relay.answer = undefined;
+    await reads(5.5);
+    expect(notice()).toBeNull();
+    expect(box.reconnect).toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
+test("a pause's notice ends once a computer is reached through Parallax Connect, and a wake or the network coming back asks again (PLX-2017)", async () => {
+  vi.useFakeTimers();
+  try {
+    const { relay, reads } = await followed();
+    relay.hosts.push({ hostId: newBox, name: "new-box", online: true, thisComputer: false });
+    await relay.change();
+    const notice = () => fake.sent.get("parallax:connectNotice");
+    const [near, far] = [accountConnection(studio)!, accountConnection(newBox)!];
+    const pause = async () => {
+      relay.answer = {
+        error: {
+          code: -32000,
+          message: "Parallax Connect is paused.",
+          data: { kind: "relayUnreachable", detail: { paused: true } },
+        },
+      };
+      await relay.change();
+      await reads(5.1);
+      expect(notice()).toBe("paused");
+    };
+    await pause();
+
+    // Try again on one computer's card reaches it, and the other is dialed now too.
+    relay.answer = undefined;
+    far.set({ status: "connecting" });
+    await fake.handlers.get("parallax:retry")!({}, `account:${studio}`);
+    near.options.onRoute!("192.168.1.20:7341");
+    expect(notice()).toBe("paused");
+    expect(far.reconnect).not.toHaveBeenCalled();
+    near.options.onRoute!(`relay:${studio}`);
+    expect(notice()).toBeNull();
+    expect(far.reconnect).toHaveBeenCalledTimes(1);
+
+    for (const event of ["resume", "online"]) {
+      await pause();
+      const { asked } = relay;
+      await fake.handlers.get("parallax:discoverAccount")!();
+      expect(relay.asked, event).toBe(asked);
+      if (event === "resume") fake.appEvents.get("resume")!();
+      else await fake.handlers.get("parallax:network")!({}, "online");
+      await fake.handlers.get("parallax:discoverAccount")!();
+      expect(relay.asked, event).toBeGreaterThan(asked);
+      // Still paused, so it's left alone again.
+      expect(await reads(4.9), event).toBe(0);
+    }
+  } finally {
+    vi.useRealTimers();
+    rmSync(fake.userData, { recursive: true, force: true });
+  }
+});
+
 test("a change is looked at at once while looks are saved, and each of the timer's looks that rests saves one, up to 3 (PLX-2016)", async () => {
   vi.useFakeTimers();
   try {

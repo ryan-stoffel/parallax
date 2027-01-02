@@ -60,9 +60,10 @@ import {
 } from "../preload/bridge";
 import { connectLink, guestLink } from "../preload/hostedClient";
 import { addedBack, isRemoved, removalsOf } from "../preload/hostRemovals";
-import { editRoutes, routeList, type RouteEdit } from "../preload/routeList";
+import { editRoutes, isRelay, routeList, type RouteEdit } from "../preload/routeList";
 import { attemptEnv } from "../protocol/attempt";
 import { logLine } from "../protocol/connectionLog";
+import { ConnectPause } from "../protocol/connectPause";
 import { NEAR_CAP } from "../protocol/relayCap";
 import {
   accountId,
@@ -266,6 +267,7 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   // Signing in registers every computer this app is connected to (PLX-1146). Signing in to
   // production with a development session kept moves its computers first (PLX-1465).
   account?.onSignIn(async () => {
+    pause.end();
     if (account?.move.pending()) await moveAccount();
     else forgetOtherAccount();
     for (const [hostId, connection] of connections)
@@ -556,7 +558,10 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   });
 
   ipcMain.handle("parallax:connectionState", (_event, hostId: unknown) => connection(hostId).state);
-  ipcMain.handle("parallax:retry", (_event, hostId: unknown) => connection(hostId).retry());
+  ipcMain.handle("parallax:retry", (_event, hostId: unknown) => {
+    pause.end();
+    connection(hostId).retry();
+  });
   ipcMain.handle("parallax:retryHostUpdate", (_event, hostId: unknown) => {
     if (typeof hostId === "string") hostUpdater?.retry(hostId);
   });
@@ -666,6 +671,7 @@ export function startHosts(signedIn: Account | undefined, target: () => string):
   });
 
   powerMonitor.on("resume", () => {
+    pause.end();
     for (const each of connections.values()) {
       each.heartbeat();
       each.endRest();
@@ -1314,7 +1320,7 @@ export function setSshDestination(hostId: string, destination: string): string |
 }
 
 function addLanConnection({ fingerprint, name, routes }: SavedLan): void {
-  const rest = new RelayRest(() => routes);
+  const rest = new RelayRest(() => routes, pause);
   addConnection(
     lanHostId(fingerprint),
     () => {
@@ -1323,7 +1329,7 @@ function addLanConnection({ fingerprint, name, routes }: SavedLan): void {
         ? undefined
         : [plxd, "dial", "--remote", fingerprint, "--", ...rest.dial()];
     },
-    { lan: name, env: relayEnv, rest },
+    { lan: name, env: relayEnv, rest, onRoute: endNotice },
   );
 }
 
@@ -1348,17 +1354,19 @@ const noToken = () =>
 /**
  * `window.parallax.relayHosts` and `removeRelayHost`: the signed-in account's hosts on Parallax
  * Relay, after removing `remove` if given (PLX-652). Main sends the account's token to plxd, which
- * asks the relay. Answers the hosts, or why not.
+ * asks the relay, unless it's paused: Settings reads this on a timer. Answers the hosts, or why not.
  */
 async function relayHosts(remove?: string): Promise<RelayHost[] | string> {
   if (remove) {
     const failed = await removeFromAccount(remove);
     if (failed) return failed;
+    pause.end();
   }
   const token = await account?.accessToken();
   if (!token) return noToken();
   const local = connections.get("local");
   if (!local) return t("Parallax isn't connected to this computer's plxd.");
+  if (pause.on) return t("Parallax Connect is paused");
   const answer = await listHosts(local, token);
   return "error" in answer ? answer.error.message : answer.result.hosts;
 }
@@ -1413,6 +1421,7 @@ async function registerRelay(): Promise<string | undefined> {
   const user = tokenSubject(token);
   if (own && "result" in own && user) keepJoined(own.result.hostId, user);
   // Ends the `notListed` notice now, rather than at the next look.
+  pause.end();
   void discoverAccounts();
   return undefined;
 }
@@ -2239,7 +2248,7 @@ function addAccountConnection(saved: SavedAccount): void {
   });
   accountRoutes.set(id, routes);
   // Here rather than in `Routes.dial`, which sign-ins share.
-  const rest = new RelayRest(() => routes.dial());
+  const rest = new RelayRest(() => routes.dial(), pause);
   addConnection(
     id,
     () => {
@@ -2261,6 +2270,7 @@ function addAccountConnection(saved: SavedAccount): void {
         if (route !== routes.route) localhostMoved(id);
         routes.route = route;
         broadcast("parallax:devices", deviceHosts());
+        endNotice(route);
       },
       onCarried: (carried) => {
         routes.carried = carried;
@@ -2368,6 +2378,15 @@ const connectNotice = (): ConnectNotice | null =>
 const showNotice = () => broadcast("parallax:connectNotice", connectNotice());
 /** Reads of the account's list that failed. */
 const outageWatch = new NoticeWatch<Outage>(showNotice);
+/** Parallax Connect's pause, as the last answer to a read of that list or to a dial had it. */
+const pause = new ConnectPause(() => outageWatch.read("paused", true, true));
+/** A connection opened over `route`. Through Parallax Connect, it isn't paused anymore. */
+function endNotice(route: string): void {
+  if (!isRelay(route) || outageWatch.current !== "paused") return;
+  pause.end();
+  outageWatch.read(undefined);
+  for (const id of accountRoutes.keys()) redial(id);
+}
 /** Reads of the account's list that lack this computer's key, with no mark that it was removed. */
 const notListedWatch = new NoticeWatch<"notListed">(showNotice);
 
@@ -2473,11 +2492,14 @@ async function readAccountList(rests = false): Promise<RelayHostsResult | undefi
   if (local?.state.status !== "connected") return undefined;
   const answer = await listHosts(local, token);
   if ("error" in answer) {
-    outageWatch.read(net.isOnline() ? outageOf(answer.error) : undefined, counts);
+    const outage = net.isOnline() ? outageOf(answer.error) : undefined;
+    if (outage === "paused") pause.heard();
+    else outageWatch.read(outage, counts);
     return undefined;
   }
   const outage = outageWatch.current;
   outageWatch.read(undefined);
+  pause.end();
   if (outage) for (const id of accountRoutes.keys()) redial(id);
   showRelayUsage(read, answer.result.hosts);
   // A newer read knows better, and an older version would only leave a wait behind.
@@ -2499,10 +2521,11 @@ async function readAccountList(rests = false): Promise<RelayHostsResult | undefi
  * each, reviving any that stopped. Runs on a sign-in, the network coming back or changing, focus,
  * Settings > Connections opening, and `lookForNewComputers` noticing a change, so a new computer's
  * code prompt appears on its own (PLX-1306). Add computer also runs it on a faster timer while it's
- * open, since the user is waiting on that computer.
+ * open, since the user is waiting on that computer. None of them asks while Parallax Connect is
+ * paused, until the next try is due or the user tries again.
  */
 const discoverAccounts = coalesced(async () => {
-  const list = await readAccountList();
+  const list = await readAccountList(pause.on);
   if (!list) return;
   // Remove used to only hide a computer here (PLX-1312), so one saved that way finishes leaving.
   for (const saved of savedAccounts().filter((a) => a.removed))
@@ -2555,9 +2578,9 @@ function showMove(next: AccountMove | null): void {
   broadcast("parallax:accountMove", moveState());
 }
 
-/** Runs the move unless it ran in the last minute. */
+/** Runs the move unless it ran in the last minute, or Parallax Connect is paused. */
 function moveSoon(): void {
-  if (!account?.move.pending() || Date.now() - moveRanAt < 60_000) return;
+  if (!account?.move.pending() || Date.now() - moveRanAt < 60_000 || pause.on) return;
   void moveAccount();
 }
 
@@ -2633,7 +2656,7 @@ async function lookForNewComputers(): Promise<void> {
   moveSoon();
   const rests = listRests();
   if (rests) savedLooks = Math.min(savedLooks + 1, MAX_SAVED_LOOKS);
-  const list = await readAccountList(rests);
+  const list = await readAccountList(rests || pause.on);
   if (list && listedKey(list) !== lastListed) return void discoverAccounts();
   // Online on the relay can come before its listener answers, and nothing changes in the list when
   // it starts to, so a computer waiting for that is probed again.
@@ -2688,6 +2711,7 @@ function lookAtAddresses(): void {
  * that comes and goes would ask all night (PLX-1839).
  */
 async function networkChanged(event: unknown): Promise<void> {
+  if (event === "online") pause.end();
   if (event !== "address" || someoneHere()) void discoverAccounts();
   if (event === "online" || event === "address") await networkBack(event);
   await Promise.all([...accountRoutes.keys()].map(readRoutes));
@@ -2735,11 +2759,12 @@ async function readRoutes(id: string): Promise<void> {
 /** The first of `routes` to present account computer `relayId`'s key, sent nothing (0091). */
 async function probeRoutes(
   relayId: string,
-  routes: string[],
+  all: string[],
   inOrder = false,
 ): Promise<string | undefined> {
   const plxd = localPlxd();
-  if (!plxd) return undefined;
+  const routes = pause.on ? all.filter((route) => !isRelay(route)) : all;
+  if (!plxd || !routes.length) return undefined;
   const started = Date.now();
   try {
     const order = inOrder ? ["--in-order"] : [];

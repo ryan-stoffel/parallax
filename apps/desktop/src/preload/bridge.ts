@@ -751,8 +751,11 @@ export type StorageItem = { id: StorageItemId; name: string; folder: string; byt
  * The signed-in Parallax account, as the app shows it. `name` is the first and last name joined,
  * or empty. `picture` is a data: URL.
  */
-/** What's down for Parallax Connect: Parallax Relay, or Clerk, its sign-in service (PLX-1351). */
-export type Outage = "relay" | "clerk";
+/**
+ * What's down for Parallax Connect: Parallax Relay, or Clerk, its sign-in service (PLX-1351), or
+ * all of it `paused` until it comes back by itself (PLX-2017).
+ */
+export type Outage = "relay" | "clerk" | "paused";
 /** What the app says about Parallax Connect: an outage, or that the relay lacks this computer. */
 export type ConnectNotice = Outage | "notListed";
 

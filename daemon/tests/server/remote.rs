@@ -156,6 +156,20 @@ impl App {
         }
     }
 
+    /// An app over the stdio of `child`, such as `plxd attach`, both of whose pipes are taken.
+    pub(crate) fn over(child: &mut tokio::process::Child) -> Self {
+        let (app, pipes) = duplex(64 * 1024);
+        let (mut input, mut output) = tokio::io::split(pipes);
+        let (mut stdin, mut stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+        tokio::spawn(async move { tokio::io::copy(&mut input, &mut stdin).await });
+        tokio::spawn(async move { tokio::io::copy(&mut stdout, &mut output).await });
+        let (reader, writer) = tokio::io::split(app);
+        App {
+            lines: BufReader::new(reader).lines(),
+            writer,
+        }
+    }
+
     /// An app that wrote `first` as it started `plxd dial`, so those lines wait on its input and
     /// go behind the upgrade to a host that keeps them (PLX-1483): the app, and the route. It
     /// dials the `account:` host `host_id`.

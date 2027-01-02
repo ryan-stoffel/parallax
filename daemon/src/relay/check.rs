@@ -38,6 +38,7 @@ const FIX_REGISTER: &str = "Run plx connect on this computer, or turn Reach from
                             on in Settings, to register it.";
 const FIX_STREAM: &str = "Check again. If it keeps failing, check that no firewall or proxy here \
                           blocks WebSockets to the relay, then restart Parallax.";
+const FIX_PAUSED: &str = "There's nothing to fix on this computer.";
 
 /// The first part that failed.
 #[derive(Debug, PartialEq, Eq)]
@@ -54,6 +55,10 @@ fn failure(part: RelayCheckPart, problem: impl Into<String>, fix: &'static str) 
         problem.push('.');
     }
     Failure { part, problem, fix }
+}
+
+fn paused() -> Failure {
+    failure(RelayCheckPart::Relay, Error::Paused.to_string(), FIX_PAUSED)
 }
 
 impl Relay {
@@ -186,6 +191,7 @@ async fn sign_in(daemon: &Daemon, token: &str, host_id: &str) -> Result<(), Fail
                 FIX_NETWORK,
             ));
         }
+        Ok(Err(Error::Paused)) => return Err(paused()),
         Ok(Err(error)) => return Err(failure(RelayPart, cant_reach(&error), FIX_NETWORK)),
         Err(_) => {
             return Err(failure(
@@ -219,6 +225,9 @@ async fn relay_connection(daemon: &Daemon) -> Result<(), Failure> {
             "The relay doesn't know this computer.",
             FIX_REGISTER,
         ));
+    }
+    if status.connected.is_none() && daemon.relay.is_paused() {
+        return Err(paused());
     }
     if status.connected.is_none() {
         let problem = status
@@ -304,6 +313,7 @@ async fn through_relay(daemon: &Daemon, host_id: &str) -> Result<(), Failure> {
     let socket = within(upgrade(&relay.url, &path, &[])).await;
     let mut socket = match socket {
         Some(Ok(socket)) => socket,
+        Some(Err((_, Error::Paused))) => return Err(paused()),
         // The ticket already counted against the host's opens, so it's one of these two.
         Some(Err((Some(429), _))) => {
             return Err(failure(

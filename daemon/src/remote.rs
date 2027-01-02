@@ -1204,6 +1204,12 @@ pub enum Error {
     /// in milliseconds since the epoch (PLX-652).
     #[error("this computer's clock is too far off the relay's; set it to the right time")]
     Clock(i64),
+    /// Cloudflare runs none of Parallax Relay for now, or the relay can't use its objects, since
+    /// the account reached a spending limit (PLX-2017). Nobody but the relay's owner can change it.
+    #[error(
+        "Parallax Connect is paused. It comes back by itself, and work on this computer and on the same network continues."
+    )]
+    Paused,
 }
 
 /// The token a paired client keeps for a host, with its `DPoP` key.

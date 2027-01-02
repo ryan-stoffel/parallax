@@ -11,6 +11,7 @@ import type { HostedComputer } from "../../preload/bridge";
 import type { AccessState } from "../../protocol/generated/protocol";
 import type { Action, Screen } from "./Boot";
 import type { HostedBuild } from "./builds";
+import { Paused } from "./paused";
 import { Refused, type Listed } from "./wire";
 import type { Token } from "./oauth";
 import { signIn, SignInError, type Post } from "./signIn";
@@ -230,6 +231,14 @@ export async function reach(env: FlowEnv): Promise<Reached | undefined> {
     return { hostId, name, session };
   } catch (error) {
     if (error instanceof SignInError) return fail(env, error.message, error.values);
+    // By the time it's back, this needs a new sign-in, which only the user can start.
+    if (error instanceof Paused)
+      return fail(
+        env,
+        msg(
+          "Parallax Connect is paused. Try again later. Your computers keep working, and the Parallax app still reaches them on the same network.",
+        ),
+      );
     if (error instanceof Refused)
       return fail(env, relayProblem(error.status), { status: error.status });
     return fail(env, msg("Couldn't reach that computer."));

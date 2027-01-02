@@ -120,6 +120,15 @@ export function hereTroubles(h: HereFacts): Trouble[] {
     // The same words as the notice's toast (alarms.ts).
     if (h.notice === "relay" || h.notice === "clerk")
       return { id: "outage", ...CONNECT_NOTICE_TEXT[h.notice], cuts: "both" };
+    // The next try by itself is minutes away, so this one can be tried now.
+    if (h.notice === "paused")
+      return {
+        id: "outage",
+        ...CONNECT_NOTICE_TEXT.paused,
+        fix: "retry",
+        action: t("Try again"),
+        cuts: "both",
+      };
     if (h.connect === false && h.listed && !h.listed.here && h.listed.count >= ACCOUNT_COMPUTERS)
       return {
         id: "tooMany",

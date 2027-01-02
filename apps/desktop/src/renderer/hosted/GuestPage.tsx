@@ -17,6 +17,7 @@ import type {
   GuestSuggestion,
   GuestThread,
 } from "../../protocol/generated/protocol";
+import { pausedWait } from "../../protocol/connectPause";
 import { ParallaxMark } from "../logos";
 import {
   applyEvents,
@@ -34,6 +35,7 @@ import {
   type GuestProblem,
   type GuestSignIn,
 } from "./guestLink";
+import { Paused } from "./paused";
 import { GuestRpc, GuestRpcError, latestStatus, loggedEvents, sendDraft } from "./guestThread";
 
 /** How the page reaches its link's thread: guest.ts's, or a fake one in tests. */
@@ -52,6 +54,7 @@ const ends = (problem: GuestProblem) =>
 
 /** `error` as a problem, with "ended" said as "expired" once `expiresAt` has passed. */
 export function problemOf(error: unknown, expiresAt?: string, now = Date.now()): GuestProblem {
+  if (error instanceof Paused) return { kind: "paused" };
   const problem = error instanceof GuestRefused ? error.problem : { kind: "failed" as const };
   if (problem.kind === "ended" && expiresAt && Date.parse(expiresAt) <= now)
     return { kind: "expired" };
@@ -79,6 +82,8 @@ function problemText(problem: GuestProblem): string {
             seconds: problem.retryAfter,
           })
         : t("Too many connections to this thread. Try again shortly.");
+    case "paused":
+      return t("Parallax Connect is paused. It comes back by itself.");
     case "failed":
       return t("Couldn't reach the computer sharing this thread.");
   }
@@ -140,9 +145,12 @@ export function GuestPage({ link, connector }: { link: boolean; connector: Guest
   const seq = useRef(0);
   const failures = useRef(0);
   const leaving = useRef(false);
+  /** The next try while Parallax Connect is paused. */
+  const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(
     () => () => {
       leaving.current = true;
+      clearTimeout(pause.current);
       rpc.current?.close();
     },
     [],
@@ -262,6 +270,11 @@ export function GuestPage({ link, connector }: { link: boolean; connector: Guest
     } catch (error) {
       const problem = problemOf(error, signed.expiresAt);
       if (ends(problem)) return setStage({ kind: "stopped", problem });
+      if (problem.kind === "paused") {
+        failures.current = 0;
+        pause.current = setTimeout(() => void reconnect(signed), pausedWait());
+        return setDown({ problem });
+      }
       if (failures.current >= MAX_RETRIES) return setDown({ problem });
       void reconnect(signed);
     }
@@ -278,11 +291,14 @@ export function GuestPage({ link, connector }: { link: boolean; connector: Guest
     } catch (error) {
       rpc.current?.close();
       rpc.current = undefined;
-      setStage({ kind: "stopped", problem: problemOf(error, signed?.expiresAt) });
+      const problem = problemOf(error, signed?.expiresAt);
+      if (problem.kind === "paused") pause.current = setTimeout(() => void open(), pausedWait());
+      setStage({ kind: "stopped", problem });
     }
   };
 
   const retry = () => {
+    clearTimeout(pause.current);
     if (!signedIn) return void open();
     failures.current = 0;
     void reconnect(signedIn);

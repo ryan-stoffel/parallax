@@ -1001,11 +1001,15 @@ export class Connection {
   private attemptFailed(error: ConnectionError, detail?: LogFields): ConnectionError {
     if (!this.attempt) return error;
     const { id, name, dialed = false } = this.attempt;
-    const stop: ConnectStop | undefined =
+    const { lan, rest, signedOut } = this.options;
+    let stop: ConnectStop | undefined =
       this.attempt.stop ?? (dialed ? { stage: "session", reason: "failed" } : undefined);
+    if (stop?.reason === "paused") rest?.pause.heard();
+    // Nothing took the direct routes, and the relay would have said this.
+    else if (stop?.stage === "listener" && rest?.paused)
+      stop = { stage: "relay", reason: "paused" };
     this.log.failed(stop, dialed, detail);
     if (!stop) return error;
-    const { lan, signedOut } = this.options;
     const said = stopText(stop, name, { lan: lan !== undefined, signedOut: signedOut?.() });
     return { ...error, message: said ?? error.message, attempt: { id, ...stop } };
   }
