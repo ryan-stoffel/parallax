@@ -10,7 +10,7 @@ import "../AgentChat";
 import "../markdownTest";
 import { guestBridge } from "./guestBridge";
 import { GuestPage, type GuestConnector } from "./GuestPage";
-import { GuestRefused } from "./guestLink";
+import { GuestRefused, type GuestProblem } from "./guestLink";
 import { Paused } from "./paused";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -69,6 +69,7 @@ let root: Root | undefined;
 afterEach(() => {
   act(() => root?.unmount());
   document.body.replaceChildren();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -285,6 +286,150 @@ test("a thread first opened during a pause says so, and opens by itself after it
   } finally {
     vi.useRealTimers();
   }
+});
+
+/**
+ * Opens a page, on fake timers, whose sign-in works and whose socket fails with each of `fails` in
+ * turn, or closes before plxd answers or right behind its answer, and then works. `sockets` holds
+ * those that opened.
+ */
+async function stopping(...fails: (GuestProblem | "closes" | "closes behind")[]) {
+  window.parallax = guestBridge();
+  vi.useFakeTimers();
+  const sockets: WebSocket[] = [];
+  const link = connector("https://example.com/docs");
+  const socket = async () => {
+    const fail = fails.shift();
+    if (typeof fail === "object")
+      throw fail.kind === "paused" ? new Paused() : new GuestRefused(fail);
+    const made = { ...((await link.socket()) as object) } as WebSocket;
+    const answering = await link.socket();
+    sockets.push(made);
+    made.send = (text) => {
+      if (fail === "closes") return made.onclose!({} as CloseEvent);
+      answering.onmessage = (event) => {
+        made.onmessage!(event);
+        if (fail) made.onclose!({} as CloseEvent);
+      };
+      answering.send(text);
+    };
+    return made;
+  };
+  const page = document.body.appendChild(document.createElement("div"));
+  root = createRoot(page);
+  await act(async () => root!.render(<GuestPage link connector={{ ...link, socket }} />));
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  /** Presses the page's one button, or `button` again. */
+  const press = async (button = page.querySelector("button")!) => {
+    await act(async () => button.click());
+    await pass(2_000);
+    return button;
+  };
+  await press();
+  const title = () => page.querySelector("h1")?.textContent;
+  return { page, sockets, fails, pass, press, title };
+}
+
+const STOPPED = "Couldn't open the thread";
+
+test.each<[string, GuestProblem]>([
+  ["The computer sharing this thread is offline or asleep.", { kind: "offline" }],
+  ["This link used its traffic for today.", { kind: "busy", error: "daily_limit" }],
+  ["Too many connections to this thread. Try again in 9 seconds.", { kind: "busy", retryAfter: 9 }],
+  ["Parallax Connect is paused.", { kind: "paused" }],
+  ["Couldn't reach the computer sharing this thread.", { kind: "failed" }],
+])("Try again shows the thread after a stop that says: %s", async (says, problem) => {
+  const { page, sockets, pass, press, title } = await stopping(problem);
+  expect(title()).toBe(STOPPED);
+  expect(page.textContent).toContain(says);
+
+  await press();
+  expect(title()).toBe("Shared");
+  expect(page.textContent).toContain("the docs");
+  // Nothing tries again behind it.
+  await pass(11 * 60_000);
+  expect(sockets).toHaveLength(1);
+});
+
+test("a socket that closes before plxd answers is tried again once, and not behind a stopped page", async () => {
+  const { page, sockets, fails, pass, press, title } = await stopping("closes");
+  await pass(60_000);
+  expect(title()).toBe(STOPPED);
+  expect(sockets).toHaveLength(1);
+
+  await press();
+  expect(title()).toBe("Shared");
+  expect(sockets).toHaveLength(2);
+
+  // The same once the thread shows: one new try for each that closes.
+  fails.push("closes");
+  await act(async () => sockets[1]!.onclose!({} as CloseEvent));
+  await pass(10_000);
+  expect(page.querySelector("[role=status]")).toBeNull();
+  expect(sockets).toHaveLength(4);
+});
+
+test("a socket that closes right behind plxd's answer doesn't count as open", async () => {
+  const { page, sockets, fails, pass, press, title } = await stopping("closes behind");
+  expect(title()).toBe(STOPPED);
+  await press();
+  expect(title()).toBe("Shared");
+  expect(sockets).toHaveLength(2);
+
+  // The same once the thread shows: it's tried again.
+  fails.push("closes behind");
+  await act(async () => sockets[1]!.onclose!({} as CloseEvent));
+  await pass(10_000);
+  expect(page.querySelector("[role=status]")).toBeNull();
+  expect(sockets).toHaveLength(4);
+});
+
+test("Try again on a link that expired meanwhile says so, and asks nothing", async () => {
+  const { page, sockets, press, title } = await stopping({ kind: "offline" });
+  vi.setSystemTime("2099-01-02");
+  await press();
+  expect(title()).toBe(STOPPED);
+  expect(page.textContent).toContain("expired");
+  expect(page.querySelector("button")).toBeNull();
+  expect(sockets).toHaveLength(0);
+});
+
+test("a second stop says its own reason, and Try again pressed twice opens one connection", async () => {
+  const { page, sockets, fails, pass, press, title } = await stopping(
+    { kind: "offline" },
+    { kind: "busy" },
+  );
+  await press();
+  expect(title()).toBe(STOPPED);
+  expect(page.textContent).toContain("Too many connections to this thread.");
+
+  await press(await press());
+  expect(title()).toBe("Shared");
+  expect(sockets).toHaveLength(1);
+
+  // Once the thread has shown, a lost connection keeps it there, under why.
+  fails.push({ kind: "offline" }, { kind: "offline" }, { kind: "offline" });
+  await act(async () => sockets[0]!.onclose!({} as CloseEvent));
+  await pass(10_000);
+  expect(title()).toBe("Shared");
+  expect(page.querySelector("[role=status]")?.textContent).toContain("offline or asleep");
+  await press(page.querySelector<HTMLButtonElement>("[role=status] button")!);
+  expect(title()).toBe("Shared");
+  expect(page.querySelector("[role=status]")).toBeNull();
+  expect(sockets).toHaveLength(2);
+});
+
+test("a link that ended by the time of Try again stays stopped", async () => {
+  const { page, sockets, pass, press, title } = await stopping(
+    { kind: "offline" },
+    { kind: "ended" },
+  );
+  await press();
+  await pass(11 * 60_000);
+  expect(title()).toBe(STOPPED);
+  expect(page.textContent).toContain("This link has ended.");
+  expect(page.querySelector("button")).toBeNull();
+  expect(sockets).toHaveLength(0);
 });
 
 test("the page says it's opening the thread until the transcript's code is there", async () => {
