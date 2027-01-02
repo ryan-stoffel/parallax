@@ -8,6 +8,7 @@ import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, View } 
 
 import { finishStep, useAccount } from "./Account";
 import { listHosts, type AccountHosts, type Gate, type Listed } from "./accountHosts";
+import { askNow } from "./connectPause";
 import { allowThisPhone, enterSetupCode, formatCode, showWaiting } from "./accountPrompts";
 import type { Saved } from "./host";
 import { pairedId, withListed, type Machine, type Setup } from "./machines";
@@ -222,7 +223,11 @@ export function Onboarding({
   // Lists them now, and again on coming back from the computer that ran `plx connect`.
   useEffect(() => {
     void look();
-    const sub = AppState.addEventListener("change", (s) => s === "active" && void look());
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s !== "active") return;
+      askNow();
+      void look();
+    });
     // A computer that comes online here gets asked, with nothing to tap.
     const timer = setInterval(() => void look(), LOOK_MS);
     return () => {
