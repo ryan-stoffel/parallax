@@ -25,7 +25,10 @@ const REQUEST_LIFETIME_MS = 10 * 60_000 + 10_000;
 export interface Waiting {
   /** The six digits both ends show. */
   code: string;
-  /** Waits for Allow, after the user confirmed the code. Resolves to the session. */
+  /**
+   * Waits for Allow, after the user confirmed the code. Resolves to the session. When the connection
+   * drops, calling it again waits on.
+   */
   allowed(): Promise<string>;
   /** Drops the request, when the codes didn't match. */
   deny(): Promise<void>;
@@ -41,11 +44,26 @@ export class SignInError extends Error {
   }
 }
 
+/**
+ * What answered failed a check that the computer the link names passes. Trying again doesn't go
+ * back to it, which would give it a new sign-in.
+ */
+export class UnprovenError extends SignInError {}
+
 /** The host's own reason, or `fallback`, which names `{{status}}`. */
 const refusal = ({ status, json }: Answer, fallback: string) =>
   typeof json["error_description"] === "string"
     ? new SignInError(json["error_description"])
     : new SignInError(fallback, { status });
+
+/** The bytes of a value a host sent, if it's base64url. */
+function decoded(value: unknown) {
+  try {
+    return typeof value === "string" ? fromBase64url(value) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Signs in at `hostId` with `token`, issued within the last minute, as plxd requires. A key the
@@ -69,13 +87,13 @@ export async function signIn(
     { token, clientLabel: label },
   );
   const sessionOf = (answer: Answer) => {
+    if (!confirmed)
+      throw new UnprovenError(
+        msg("That computer showed no code to compare, so this browser didn't connect to it."),
+      );
     const session = answer.json["accessToken"];
     if (typeof session !== "string" || !session)
       throw new SignInError(msg("That computer sent no session."));
-    if (!confirmed)
-      throw new SignInError(
-        msg("That computer showed no code to compare, so this browser didn't connect to it."),
-      );
     return { session };
   };
   if (started.status === 200) return sessionOf(started);
@@ -96,10 +114,9 @@ export async function signIn(
   if (step.status === 200) return sessionOf(step);
   if (step.status !== 202) throw refusal(step, msg("That request wasn't allowed ({{status}})."));
   // Only now does the host show its value, which must be the one it committed to.
-  const shown = step.json["value"];
-  const hostValue = fromBase64url(typeof shown === "string" ? shown : "");
-  if ((await commitment(hostValue)) !== committed)
-    throw new SignInError(msg("Another computer answered for that one."));
+  const hostValue = decoded(step.json["value"]);
+  if (!hostValue || (await commitment(hostValue)) !== committed)
+    throw new UnprovenError(msg("Another computer answered for that one."));
   const code = await approvalCode(hostValue, value, hostId, await thumbprint(key));
   return {
     code,
